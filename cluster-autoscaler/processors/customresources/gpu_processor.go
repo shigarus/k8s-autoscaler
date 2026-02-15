@@ -39,31 +39,32 @@ type GpuCustomResourcesProcessor struct {
 func (p *GpuCustomResourcesProcessor) FilterOutNodesWithUnreadyResources(context *context.AutoscalingContext, allNodes, readyNodes []*apiv1.Node) ([]*apiv1.Node, []*apiv1.Node) {
 	newAllNodes := make([]*apiv1.Node, 0)
 	newReadyNodes := make([]*apiv1.Node, 0)
-	nodesWithUnreadyGpu := make(map[string]*apiv1.Node)
 	for _, node := range readyNodes {
-		_, hasGpuLabel := node.Labels[context.CloudProvider.GPULabel()]
-		gpuAllocatable, hasGpuAllocatable := node.Status.Allocatable[gpu.ResourceNvidiaGPU]
-		directXAllocatable, hasDirectXAllocatable := node.Status.Allocatable[gpu.ResourceDirectX]
-		// We expect node to have GPU based on label, but it doesn't show up
-		// on node object. Assume the node is still not fully started (installing
-		// GPU drivers).
-		if hasGpuLabel && ((!hasGpuAllocatable || gpuAllocatable.IsZero()) && (!hasDirectXAllocatable || directXAllocatable.IsZero())) {
-			klog.V(3).Infof("Overriding status of node %v, which seems to have unready GPU",
-				node.Name)
-			nodesWithUnreadyGpu[node.Name] = kubernetes.GetUnreadyNodeCopy(node, kubernetes.ResourceUnready)
-		} else {
+		if !isUnreadyGPU(context, node) {
 			newReadyNodes = append(newReadyNodes, node)
 		}
 	}
 	// Override any node with unready GPU with its "unready" copy
 	for _, node := range allNodes {
-		if newNode, found := nodesWithUnreadyGpu[node.Name]; found {
-			newAllNodes = append(newAllNodes, newNode)
+		if isUnreadyGPU(context, node) {
+			klog.V(3).Infof("Overriding status of node %v, which seems to have unready GPU",
+				node.Name)
+>		newAllNodes = append(newAllNodes, kubernetes.GetUnreadyNodeCopy(node, kubernetes.ResourceUnready))
 		} else {
 			newAllNodes = append(newAllNodes, node)
 		}
 	}
 	return newAllNodes, newReadyNodes
+}
+
+func isUnreadyGPU(context *context.AutoscalingContext, node *apiv1.Node) bool {
+	_, hasGpuLabel := node.Labels[context.CloudProvider.GPULabel()]
+	gpuAllocatable, hasGpuAllocatable := node.Status.Allocatable[gpu.ResourceNvidiaGPU]
+	directXAllocatable, hasDirectXAllocatable := node.Status.Allocatable[gpu.ResourceDirectX]
+	// We expect node to have GPU based on label, but it doesn't show up
+	// on node object. Assume the node is still not fully started (installing
+	// GPU drivers).
+	return hasGpuLabel && ((!hasGpuAllocatable || gpuAllocatable.IsZero()) && (!hasDirectXAllocatable || directXAllocatable.IsZero()))
 }
 
 // GetNodeResourceTargets returns mapping of resource names to their targets.
